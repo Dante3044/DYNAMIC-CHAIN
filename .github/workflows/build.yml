@@ -1,0 +1,57 @@
+name: Build DYMANIC CHAIN
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  JUCE_TAG: "9.0.7"
+
+jobs:
+  windows-vst3:
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Cache JUCE
+        id: juce-cache
+        uses: actions/cache@v6
+        with:
+          path: JUCE
+          key: juce-${{ env.JUCE_TAG }}
+
+      - name: Download JUCE
+        if: steps.juce-cache.outputs.cache-hit != 'true'
+        run: git clone --depth 1 --branch ${{ env.JUCE_TAG }} https://github.com/juce-framework/JUCE.git JUCE
+
+      - name: Configure
+        run: cmake -S . -B build -A x64 -DDC_JUCE_PATH="${{ github.workspace }}/JUCE"
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Behaviour tests
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Validate with pluginval
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip -OutFile pluginval.zip
+          Expand-Archive pluginval.zip -DestinationPath pluginval
+          $plugin = "build/DymanicChain_artefacts/Release/VST3/DYMANIC_CHAIN.vst3"
+          $run = Start-Process -FilePath pluginval/pluginval.exe -Wait -PassThru -NoNewWindow `
+                 -ArgumentList "--strictness-level 8 --skip-gui-tests --validate `"$plugin`""
+          exit $run.ExitCode
+
+      - name: Upload VST3
+        uses: actions/upload-artifact@v7
+        with:
+          name: DYMANIC_CHAIN-Windows-x64
+          path: build/DymanicChain_artefacts/Release/VST3/
+          if-no-files-found: error
